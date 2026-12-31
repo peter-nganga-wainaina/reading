@@ -28,7 +28,7 @@ jobs:
       - name: Test the importer and cover fetcher
         run: python3 -m unittest discover -s importer
 
-      # Never fails the build: books Open Library can't help with keep their title block.
+      # Never fails the build: books no cover site can help with keep their title block.
       - name: Fetch covers for new books
         run: python3 importer/covers.py content/books static/covers
 

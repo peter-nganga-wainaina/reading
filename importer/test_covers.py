@@ -4,11 +4,22 @@ import unittest
 from pathlib import Path
 from urllib.error import URLError
 
-from covers import edition_url, fetch_missing_covers, id_cover_url, isbn_cover_url, search_url
+from covers import (
+    amazon_cover_url,
+    edition_url,
+    fetch_missing_covers,
+    google_cover_url,
+    id_cover_url,
+    isbn_cover_url,
+    isbn10,
+    search_url,
+)
 from storygraph import front_matter
 
 JPEG = b"\xff\xd8\xff\xe0 a real cover"
 OTHER_JPEG = b"\xff\xd8\xff\xe0 another cover"
+# What Google Books sends for an ISBN it has no cover for (a grey "no image" PNG).
+PNG_PLACEHOLDER = b"\x89PNG\r\n\x1a\n placeholder"
 
 
 class FakeWeb:
@@ -83,6 +94,36 @@ class FetchMissingCoversTest(unittest.TestCase):
 
         self.assertEqual((self.covers_dir / "9781935248040.jpg").read_bytes(), JPEG)
 
+    def test_google_books_cover_is_used_when_open_library_has_none(self):
+        # The Greatest Sentence Ever Written: Open Library and Amazon have no cover, Google does.
+        self.book("the-greatest-sentence", title="The Greatest Sentence Ever Written", isbn="9781982181338")
+
+        self.run_fetcher(FakeWeb({google_cover_url("9781982181338"): JPEG}))
+
+        self.assertEqual((self.covers_dir / "9781982181338.jpg").read_bytes(), JPEG)
+
+    def test_amazon_cover_is_used_when_google_sends_its_placeholder(self):
+        # The American Way of Killing: too new for Open Library.
+        self.book("the-american-way-of-killing", title="The American Way of Killing", isbn="9780316603782")
+        web = FakeWeb({google_cover_url("9780316603782"): PNG_PLACEHOLDER, amazon_cover_url("9780316603782"): JPEG})
+
+        self.run_fetcher(web)
+
+        self.assertEqual((self.covers_dir / "9780316603782.jpg").read_bytes(), JPEG)
+
+    def test_open_library_cover_is_preferred_over_the_fallbacks(self):
+        self.book("how-democracies-die", isbn="9781524762933")
+        web = FakeWeb({
+            edition_url("9781524762933"): edition(42),
+            id_cover_url(42): JPEG,
+            google_cover_url("9781524762933"): OTHER_JPEG,
+            amazon_cover_url("9781524762933"): OTHER_JPEG,
+        })
+
+        self.run_fetcher(web)
+
+        self.assertEqual((self.covers_dir / "9781524762933.jpg").read_bytes(), JPEG)
+
     def test_search_falls_back_to_the_surname_when_the_full_name_finds_nothing(self):
         # "H.G. Wells" in the book file is "H. G. Wells" on Open Library.
         (self.books_dir / "2026" / "the-first-men-in-the-moon.md").write_text(
@@ -153,6 +194,19 @@ class FetchMissingCoversTest(unittest.TestCase):
 
         self.assertEqual([path for path, _ in report.errors], [book])
         self.assertNotIn("cover", front_matter(book)["extra"])
+
+
+class Isbn10Test(unittest.TestCase):
+    """Amazon's image URLs take the old 10-digit ISBN."""
+
+    def test_978_isbn_converts_with_its_own_check_digit(self):
+        self.assertEqual(isbn10("9780316603782"), "0316603783")
+
+    def test_check_digit_of_ten_is_written_x(self):
+        self.assertEqual(isbn10("9780804429573"), "080442957X")
+
+    def test_979_isbn_has_no_10_digit_form(self):
+        self.assertIsNone(isbn10("9798899743160"))
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 """Save a cover image for every book file that doesn't have one yet.
 
-Looks the book up on Open Library (by ISBN first, then by title and author), saves the image to
-static/covers/, and adds a `cover = "covers/<name>.jpg"` line to the book's front matter. Only that
+Looks the book up on Open Library (by ISBN first, then by title and author), then on Google Books
+and Amazon by ISBN, saves the image to static/covers/, and adds a `cover = "covers/<name>.jpg"` line to the book's front matter. Only that
 line is added: the rest of the file, including the note, is never touched. An image already in the
-covers folder is never replaced, so dropping in your own image overrides Open Library's.
+covers folder is never replaced, so dropping in your own image overrides the fetched one.
 
 Usage: python3 importer/covers.py content/books static/covers
 """
@@ -55,6 +55,26 @@ def isbn_cover_url(isbn: str) -> str:
     return f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false"
 
 
+def google_cover_url(isbn: str) -> str:
+    # Google's image server, not its Books API: the API's keyless daily quota is shared by
+    # everyone and often used up. fife asks for 400×600 instead of the default 128px thumbnail.
+    return f"https://books.google.com/books/content?vid=ISBN{isbn}&printsec=frontcover&img=1&zoom=1&fife=w400-h600"
+
+
+def amazon_cover_url(isbn: str) -> str | None:
+    old_isbn = isbn10(isbn)
+    return old_isbn and f"https://images-na.ssl-images-amazon.com/images/P/{old_isbn}.01.LZZZZZZZ.jpg"
+
+
+def isbn10(isbn13: str) -> str | None:
+    """The 10-digit form of a 978 ISBN; 979 ISBNs never had one."""
+    if not isbn13.startswith("978"):
+        return None
+    core = isbn13[3:12]
+    check = (11 - sum((10 - position) * int(digit) for position, digit in enumerate(core)) % 11) % 11
+    return core + ("X" if check == 10 else str(check))
+
+
 def fetch_url(url: str) -> bytes | None:
     """The response body, or None when the site has nothing at that URL (404)."""
     request = Request(url, headers={"User-Agent": USER_AGENT})
@@ -92,10 +112,17 @@ def cover_id_from_search(title: str, author: str, fetch: Fetch) -> int | None:
 
 
 def find_cover(title: str, author: str, isbn: str | None, fetch: Fetch) -> bytes | None:
-    """The cover image as JPEG bytes, or None if Open Library has none."""
+    """The cover image as JPEG bytes, or None if no site has one.
+
+    Open Library first; then, for books with an ISBN, Google Books and Amazon, which have covers
+    for new releases long before Open Library does. When they have no cover, both send a
+    placeholder that isn't a JPEG (a grey PNG, a 1×1 GIF), so the JPEG check rejects it.
+    """
     cover_id = (isbn and cover_id_from_edition(isbn, fetch)) or cover_id_from_search(title, author, fetch)
-    image_urls = ([id_cover_url(cover_id)] if cover_id else []) + ([isbn_cover_url(isbn)] if isbn else [])
-    for url in image_urls:
+    image_urls = [id_cover_url(cover_id)] if cover_id else []
+    if isbn:
+        image_urls += [isbn_cover_url(isbn), google_cover_url(isbn), amazon_cover_url(isbn)]
+    for url in filter(None, image_urls):
         image = fetch(url)
         if image and image.startswith(JPEG_MAGIC):
             return image
@@ -143,7 +170,7 @@ def main(books_dir: Path, covers_dir: Path) -> None:
     for path in report.added:
         print(f"cover   {path}")
     for path in report.missing:
-        print(f"none    {path} (Open Library has no cover; add your own to {covers_dir})")
+        print(f"none    {path} (no cover on Open Library, Google Books or Amazon; add your own to {covers_dir})")
     for path, error in report.errors:
         # Reported but not fatal: a missing cover must never block a deploy. The next run retries.
         print(f"error   {path}: {error}")
