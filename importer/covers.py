@@ -55,8 +55,8 @@ def isbn_cover_url(isbn: str) -> str:
     return f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false"
 
 
-def fetch_from_open_library(url: str) -> bytes | None:
-    """The response body, or None when Open Library has nothing at that URL."""
+def fetch_url(url: str) -> bytes | None:
+    """The response body, or None when the site has nothing at that URL (404)."""
     request = Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
@@ -139,7 +139,7 @@ def fetch_missing_covers(books_dir: Path, covers_dir: Path, fetch: Fetch) -> Cov
 
 
 def main(books_dir: Path, covers_dir: Path) -> None:
-    report = fetch_missing_covers(books_dir, covers_dir, fetch_from_open_library)
+    report = fetch_missing_covers(books_dir, covers_dir, fetch_url)
     for path in report.added:
         print(f"cover   {path}")
     for path in report.missing:
